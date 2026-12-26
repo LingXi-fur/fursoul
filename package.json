@@ -1,0 +1,32 @@
+{
+  "name": "fursoul",
+  "version": "1.0.0",
+  "private": false,
+  "type": "module",
+  "description": "FurSoul · 兽魂图谱实验室 & 兽聚破冰转盘 — 零依赖极速轻量化 Furry 灵魂物种测试、双人契合度鉴定、1080p 海报导出与兽聚拍毛 Pose 转盘",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run --maxWorkers=2",
+    "typecheck": "tsc --noEmit"
+  },
+  "keywords": [
+    "furry",
+    "fursona",
+    "quiz",
+    "personality-test",
+    "furcon",
+    "icebreaker",
+    "wheel",
+    "zero-dependency",
+    "typescript"
+  ],
+  "license": "MIT",
+  "dependencies": {},
+  "devDependencies": {
+    "typescript": "~5.8.2",
+    "vite": "^6.3.2",
+    "vitest": "^3.1.2"
+  }
+}

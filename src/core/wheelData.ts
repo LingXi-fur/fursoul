@@ -1,3 +1,4 @@
+import { filteredPoses } from './shots'
 export interface WheelPreset {
   id: string
   emoji: string
@@ -27,20 +28,7 @@ export const WHEEL_PRESETS: WheelPreset[] = [
     emoji: '📸',
     name: '毛摄拍毛 Pose 库',
     subtitle: '兽聚拍毛卡壳？转一下直接出神图！',
-    items: [
-      '歪头双手比大爪爪',
-      '突然凑近镜头贴贴杀',
-      '单手插兜回头酷盖杀',
-      '双爪捧脸害羞挡半脸',
-      '伸手假装摸镜头/摄影师',
-      '转圈甩大尾巴动态抓拍',
-      '蹲下托腮看地板氛围照',
-      '高举双爪欢呼蹦起来！',
-      '双人背靠背酷帅电影感',
-      '毛爪比个大大的爱心',
-      '坐在栏杆/台阶侧身望远',
-      '现场自由发挥最抽象姿势',
-    ],
+    items: filteredPoses(1, false, true).map(p => p.title),
   },
   {
     id: 'icebreaker',

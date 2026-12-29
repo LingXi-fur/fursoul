@@ -1,4 +1,5 @@
 import './style.css'
+import { filteredPoses, nextPick, landOn, shotText, type Group, type Pose } from './core/shots'
 import { renderCompatPosterBlob, renderSoulPosterBlob } from './core/posterRenderer'
 import {
   AXIS_META,
@@ -56,7 +57,64 @@ let activePresetId = WHEEL_PRESETS[0].id
 let wheelItems: string[] = [...WHEEL_PRESETS[0].items]
 let wheelRotation = 0
 let wheelSpinning = false
-let wheelSoundOn = true
+const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+let group: Group = 1
+let seated = false
+let noTouch = true
+let activePoses = filteredPoses(group, seated, noTouch)
+let customItems = ['自由发挥', '看向旁边的朋友']
+const shots: { pose: Pose; done: boolean }[] = []
+const drawn = new Set<number>()
+let lastPick = -1
+let animation: Animation | null = null
+let wheelSoundOn = false
+let instant = reduced.matches
+
+function cancelSpin() {
+  animation?.cancel()
+  animation = null
+  wheelSpinning = false
+  const btn = document.querySelector<HTMLButtonElement>('#btnSpinWheel')
+  if (btn) {
+    btn.disabled = false
+    btn.textContent = instant ? '直接抽一个' : '转一下'
+  }
+}
+
+function resetDraw() {
+  cancelSpin()
+  drawn.clear()
+  wheelResultText = ''
+  wheelRotation = 0
+  lastPick = -1
+}
+function usePoseFilter() {
+  activePresetId = 'pose'
+  activePoses = filteredPoses(group, seated, noTouch)
+  wheelItems = activePoses.map(p => p.title)
+  resetDraw()
+}
+
+function restorePoses() {
+  if (!/^#pose(?:=|$)/.test(location.hash)) return false
+  const params = new URLSearchParams(location.hash.slice(1))
+  const n = Number(params.get('pose'))
+  group = n === 2 || n === 3 ? n : 1
+  seated = params.get('sit') === '1'
+  noTouch = params.get('touch') !== '1'
+  activeTab = 'wheel'
+  usePoseFilter()
+  return true
+}
+
+function filterLink() {
+  return location.origin + location.pathname + '#pose=' + group + '&sit=' + Number(seated) + '&touch=' + Number(!noTouch)
+}
+
+function currentPose() {
+  return activePresetId === 'pose' && lastPick >= 0 ? activePoses[lastPick] : undefined
+}
+
 let wheelResultText = ''
 let currentIdea: FursonaIdea = rollFursonaIdea()
 
@@ -354,6 +412,49 @@ function buildCompatHtml(): string {
   `
 }
 
+function filtersHtml() {
+  if (activePresetId !== 'pose') return ''
+  return `<section class="filters" aria-label="动作范围">
+    <div class="row">
+      ${['单人','双人','多人'].map((name,i) =>
+        `<button class="btn small ${group === i+1 ? 'primary' : ''}" aria-pressed="${group === i+1}" data-group="${i+1}">${name}</button>`).join('')}
+      <button id="filterLink" class="btn small">复制筛选链接</button>
+    </div>
+    <div class="row">
+      <label><input id="seated" type="checkbox" ${seated ? 'checked' : ''} /> 坐着能做</label>
+      <label><input id="noTouch" type="checkbox" ${noTouch ? 'checked' : ''} ${group===1?'disabled':''} /> 无接触</label>
+    </div>
+    ${group !== 1 && !noTouch ? '<div class="touch-hint">可能抽到接触动作，先确认每个人都愿意。</div>' : ''}
+  </section>`
+}
+
+function picksHtml() {
+  const pose = currentPose()
+  const saved = shots.some(s => s.pose === pose)
+  return `<div id="wheelWinBox" class="win-banner" role="status">
+    ${wheelResultText ? escapeHtml(wheelResultText) : activePresetId === 'pose' ? '选好人数，抽一个动作试试' : '抽取下一道题'}
+    ${pose ? `<div id="direction">${escapeHtml(pose.direction)}</div>
+      <button id="addShot" class="btn small" ${saved?'disabled':''}>${saved?'已加入清单':'＋ 加入拍摄清单'}</button>` : ''}
+  </div>`
+}
+
+function shotListHtml() {
+  if (!shots.length) return ''
+  return `<section class="card shot-list">
+    <div class="row">
+      <strong>拍摄清单 · ${shots.filter(s=>s.done).length}/${shots.length}</strong>
+      <button id="copyShots" class="btn small">复制</button>
+      <button id="saveShots" class="btn small">存为 TXT</button>
+    </div>
+    ${shots.map(({pose:p,done},i)=>`<div class="shot">
+      <label><input data-done="${i}" type="checkbox" ${done?'checked':''} />
+        <span>${['','单人','双人','多人'][p.group]} · ${p.title}</span></label>
+      <button class="btn small" aria-label="移除${p.title}" data-remove="${i}">移除</button>
+      <p>${p.direction}</p></div>`).join('')}
+    <small>仅在当前页面保留，离开前可复制或下载。</small>
+  </section>`
+}
+
 function buildWheelHtml(): string {
   return `
     <div class="wheel-layout">
@@ -363,21 +464,26 @@ function buildWheelHtml(): string {
           <button id="btnMuteWheel" class="btn small">${wheelSoundOn ? '🔊 音效开' : '🔇 已静音'}</button>
         </div>
 
+        ${filtersHtml()}
+        <div class="row wheel-progress">
+          <label><input type="checkbox" id="instant" ${instant || reduced.matches ? 'checked' : ''} ${reduced.matches ? 'disabled' : ''}/> 直接抽取</label>
+          <span id="drawProgress">${drawn.size} / ${wheelItems.length} · 本轮不重复</span>
+        </div>
         <div class="wheel-pointer"></div>
         <canvas id="wheelCanvas" width="420" height="420"></canvas>
 
         <button id="btnSpinWheel" class="btn primary" style="width:100%;padding:13px;font-size:15px" ${wheelSpinning ? 'disabled' : ''}>
-          ${wheelSpinning ? '✨ 命运齿轮旋转中...' : '🎰 开转！听天由命出题'}
+          ${instant || reduced.matches ? '直接抽一个' : '转一下'}
         </button>
 
-        <div id="wheelWinBox" class="win-banner">
-          ${wheelResultText ? `🎉 抽中：${escapeHtml(wheelResultText)}` : '点击上方按钮，让转盘决定下一个动作或挑战！'}
-        </div>
+        ${picksHtml()}
+        <textarea class="textarea" id="manualCopy" aria-label="手动复制" readonly hidden></textarea>
       </div>
 
-      <div style="display:grid;gap:14px">
+      <div style="display:grid;gap:14px;min-width:0">
+        ${shotListHtml()}
         <div class="card">
-          <div style="font-size:14px;font-weight:900;margin-bottom:10px">📚 切换兽圈专属题库</div>
+          <div style="font-size:14px;font-weight:900;margin-bottom:10px">切换题库</div>
           <div class="row" style="margin-bottom:12px">
             ${WHEEL_PRESETS.map(
               (p) => `
@@ -387,10 +493,11 @@ function buildWheelHtml(): string {
             `,
             ).join('')}
           </div>
-          <label style="display:block;font-size:12px;font-weight:800;color:var(--muted);margin-bottom:6px">
-            ✏️ 自定义转盘选项（每行一个，实时生效）：
-          </label>
-          <textarea id="wheelEditor" class="textarea" rows="6">${escapeHtml(wheelItems.join('\n'))}</textarea>
+          <button id="customWheel" class="btn small ${activePresetId==='custom'?'primary':''}">自定义题库</button>
+          ${activePresetId === 'pose' ?
+            '<p class="wheel-tip">动作库可按人数和姿势筛选。自定义题库请自行确认每项动作合适。</p>' :
+            `<label for="wheelEditor" class="wheel-tip">编辑选项，每行一项，2–36 项，重复项自动合并。</label>
+            <textarea id="wheelEditor" maxlength="2400" class="textarea" rows="6">${escapeHtml(wheelItems.join('\n'))}</textarea>`}
         </div>
 
         <div class="card" style="border-color:rgba(139,92,246,0.45)">
@@ -448,7 +555,7 @@ function drawWheelCanvas() {
   const cx = W / 2
   const cy = W / 2
   const r = cx - 10
-  const items = wheelItems.length > 0 ? wheelItems : ['再加两个选项吧~']
+  const items = wheelItems.length > 36 ? ['最多 36 项'] : wheelItems.length > 0 ? wheelItems : ['再加两个选项吧~']
   const count = items.length
   const slice = (Math.PI * 2) / count
 
@@ -495,58 +602,94 @@ function drawWheelCanvas() {
 }
 
 function spinWheel() {
-  if (wheelSpinning || wheelItems.length < 2) {
-    if (wheelItems.length < 2) showToast('请至少填写 2 个选项！')
-    return
+  if (wheelSpinning) return
+  if (wheelItems.length < 2 || wheelItems.length > 36) return showToast('请填写 2–36 个不同的选项。')
+  const index = nextPick(wheelItems.length, drawn, lastPick)
+  const target = landOn(wheelRotation, index, wheelItems.length)
+  const canvas = document.querySelector<HTMLCanvasElement>('#wheelCanvas')!
+  const btn = document.querySelector<HTMLButtonElement>('#btnSpinWheel')!
+  const finish = () => {
+    animation = null
+    wheelSpinning = false
+    wheelRotation = target % (Math.PI * 2)
+    lastPick = resolveWheelLandingIndex(wheelRotation, wheelItems.length)
+    if (drawn.size === wheelItems.length) drawn.clear()
+    drawn.add(lastPick)
+    wheelResultText = wheelItems[lastPick]
+    if (wheelSoundOn) playWheelWin()
+    renderApp()
+    document.getElementById('btnSpinWheel')?.focus({ preventScroll: true })
   }
+  if (instant || reduced.matches || !canvas.animate) return finish()
   wheelSpinning = true
-  const btn = document.getElementById('btnSpinWheel') as HTMLButtonElement | null
-  if (btn) {
-    btn.disabled = true
-    btn.textContent = '✨ 命运齿轮旋转中...'
+  btn.disabled = true
+  btn.textContent = '转动中…'
+  if (wheelSoundOn) playWheelTick()
+  const spin = canvas.animate([
+    { transform: 'rotate(0rad)' },
+    { transform: 'rotate(' + (target - wheelRotation) + 'rad)' },
+  ], { duration: 1450, easing: 'cubic-bezier(.1,.66,.16,1)' })
+  animation = spin
+  spin.onfinish = () => { if (animation === spin) finish() }
+}
+
+async function copyText(text: string) {
+  try {
+    await navigator.clipboard.writeText(text)
+    showToast('已复制')
+  } catch {
+    const field = document.querySelector<HTMLTextAreaElement>('#manualCopy')!
+    field.hidden = false
+    field.value = text
+    field.select()
   }
+}
 
-  const startRot = wheelRotation
-  const extraTurns = (5 + Math.random() * 4) * Math.PI * 2
-  const targetRot = startRot + extraTurns
-  const duration = 3600
-  const t0 = performance.now()
-  let lastSliceIdx = resolveWheelLandingIndex(startRot, wheelItems.length)
-
-  const tick = (now: number) => {
-    const elapsed = Math.min(1, (now - t0) / duration)
-    // Cubic ease-out for crisp physical friction feel
-    const eased = 1 - Math.pow(1 - elapsed, 3.2)
-    wheelRotation = startRot + (targetRot - startRot) * eased
-    drawWheelCanvas()
-
-    const curIdx = resolveWheelLandingIndex(wheelRotation, wheelItems.length)
-    if (curIdx !== lastSliceIdx) {
-      lastSliceIdx = curIdx
-      if (wheelSoundOn) playWheelTick()
+function bindShots() {
+  document.querySelectorAll<HTMLButtonElement>('[data-group]').forEach(b => {
+    b.onclick = () => {
+      group = Number(b.dataset.group) as Group
+      if (group === 1) noTouch = true
+      usePoseFilter()
+      renderApp()
     }
-
-    if (elapsed < 1) {
-      requestAnimationFrame(tick)
-    } else {
-      wheelSpinning = false
-      const winIdx = resolveWheelLandingIndex(wheelRotation, wheelItems.length)
-      wheelResultText = wheelItems[winIdx] || ''
-      if (wheelSoundOn) playWheelWin()
-      if (btn) {
-        btn.disabled = false
-        btn.textContent = '🎰 再转一次！'
-      }
-      const box = document.getElementById('wheelWinBox')
-      if (box) box.textContent = `🎉 抽中：${wheelResultText}`
-      showToast(`🎉 ${wheelResultText}`)
-    }
+  })
+  const change = (id: string, cb: (value:boolean) => void) => {
+    const input = document.querySelector<HTMLInputElement>('#'+id)
+    if (input) input.onchange = () => { cb(input.checked); renderApp() }
   }
-
-  requestAnimationFrame(tick)
+  change('seated', v => { seated=v; usePoseFilter() })
+  change('noTouch', v => { noTouch=v; usePoseFilter() })
+  change('instant', v => { instant=v })
+  const click = (id:string, cb:()=>void) => {
+    const b = document.getElementById(id)
+    if (b) b.onclick = cb
+  }
+  click('addShot', () => {
+    const pose = currentPose()
+    if (pose && !shots.some(s=>s.pose===pose)) shots.push({pose,done:false})
+    renderApp()
+  })
+  click('filterLink', () => void copyText(filterLink()))
+  click('copyShots', () => void copyText(shotText(shots)))
+  click('saveShots', () => downloadBlob(new Blob([shotText(shots)],{type:'text/plain;charset=utf-8'}),'FurSoul-shots.txt'))
+  click('customWheel', () => {
+    activePresetId = 'custom'
+    wheelItems = [...customItems]
+    resetDraw()
+    renderApp()
+    document.getElementById('wheelEditor')?.focus()
+  })
+  document.querySelectorAll<HTMLInputElement>('[data-done]').forEach(el => {
+    el.onchange = () => { shots[Number(el.dataset.done)].done=el.checked; renderApp() }
+  })
+  document.querySelectorAll<HTMLButtonElement>('[data-remove]').forEach(el => {
+    el.onclick = () => { shots.splice(Number(el.dataset.remove),1); renderApp() }
+  })
 }
 
 function renderApp() {
+  if (wheelSpinning) cancelSpin()
   const root = document.getElementById('app')!
   let bodyHtml = ''
   if (activeTab === 'quiz') bodyHtml = buildQuizHtml()
@@ -578,7 +721,7 @@ function renderApp() {
       <main class="section">${bodyHtml}</main>
 
       <footer class="footer">
-        <div>🐾 <strong>FurSoul v1.0</strong> — 免费开源 MIT · 零运行时依赖 · 100% 浏览器本地生成与导出</div>
+        <div>🐾 <strong>FurSoul v1.1</strong> — 免费开源 MIT · 零运行时依赖 · 100% 浏览器本地生成与导出</div>
         <div class="row" style="gap:12px">
           <a href="${FEEDBACK_URL}" target="_blank" rel="noopener noreferrer" style="color:#fcd34d;font-weight:800">💡 反馈 / 许愿新物种</a>
           <a href="${DISCUSSIONS_URL}" target="_blank" rel="noopener noreferrer">💬 晒海报交流区</a>
@@ -598,6 +741,7 @@ function bindEvents() {
   document.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((btn) => {
     btn.onclick = () => {
       activeTab = btn.dataset.tab as MainTab
+      if (activeTab !== 'wheel' && location.hash.startsWith('#pose')) history.replaceState(null,'',location.pathname)
       renderApp()
     }
   })
@@ -800,7 +944,7 @@ function bindEvents() {
 
   // Wheel interactions
   const btnSpin = document.getElementById('btnSpinWheel')
-  if (btnSpin) btnSpin.onclick = spinWheel
+  if (btnSpin) { btnSpin.onclick = spinWheel; bindShots() }
 
   const btnMute = document.getElementById('btnMuteWheel')
   if (btnMute) {
@@ -814,9 +958,8 @@ function bindEvents() {
     btn.onclick = () => {
       const hit = WHEEL_PRESETS.find((p) => p.id === btn.dataset.preset)
       if (!hit) return
-      activePresetId = hit.id
-      wheelItems = [...hit.items]
-      wheelResultText = ''
+      if (hit.id === 'pose') usePoseFilter()
+      else { activePresetId = hit.id; wheelItems = [...hit.items]; resetDraw() }
       renderApp()
     }
   })
@@ -824,10 +967,12 @@ function bindEvents() {
   const wheelEditor = document.getElementById('wheelEditor') as HTMLTextAreaElement | null
   if (wheelEditor) {
     wheelEditor.oninput = () => {
-      wheelItems = wheelEditor.value
-        .split('\n')
-        .map((s) => s.trim())
-        .filter(Boolean)
+      resetDraw()
+      wheelItems = [...new Set(wheelEditor.value.split('\n').map(s=>s.trim()).filter(Boolean))]
+      if (activePresetId === 'custom') customItems = [...wheelItems]
+      const progress = document.getElementById('drawProgress')!
+      progress.textContent = '0 / ' + wheelItems.length + ' · 本轮不重复'
+      document.getElementById('wheelWinBox')!.textContent = '题库已更新'
       drawWheelCanvas()
     }
   }
@@ -878,5 +1023,12 @@ function bindEvents() {
   })
 }
 
-hydrateFromHash()
+if (!restorePoses()) hydrateFromHash()
+window.addEventListener('hashchange', () => { if (restorePoses()) renderApp() })
+window.addEventListener('pagehide', cancelSpin)
+document.addEventListener('visibilitychange', () => { if (document.hidden) cancelSpin() })
+reduced.addEventListener('change', () => {
+  if (reduced.matches) instant = true
+  if (activeTab === 'wheel') renderApp()
+})
 renderApp()
